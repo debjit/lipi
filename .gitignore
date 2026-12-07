@@ -14,11 +14,15 @@ node_modules
 dist
 dist-ssr
 *.local
+*.tsbuildinfo
 *.db
 *.sqlite
 *.sqlite3
 .env
 .env.*
+
+# Machine-local Cargo env (prebuilt transcribe-cpp). Not part of the app.
+/.cargo/config.toml
 
 # Editor directories and files
 .vscode/*
