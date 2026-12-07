@@ -504,24 +504,15 @@ async fn transcribe_bytes(
             );
         }
         if settings.local_engine == "parakeet_gguf" {
-            let models_dir = models::resolve_models_dir(&state.app_data_dir, models_folder(&settings));
-            let model_path = models::parakeet_gguf_path(&models_dir);
-            if !model_path.exists() {
-                return Err("Parakeet GGUF model not found. Please download it in Settings.".into());
-            }
-            let language = languages::for_asr(
-                &settings.engine_mode,
-                "parakeet",
-                settings.language.as_deref(),
-            )
-            .map(str::to_string);
-            let engine = state.gguf_engine.clone();
-            let text = tauri::async_runtime::spawn_blocking(move || {
-                let pcm = parakeet::wav_bytes_to_f32(&bytes)?;
-                engine.transcribe_pcm(&pcm, &model_path, language.as_deref())
-            })
-            .await
-            .map_err(|err| err.to_string())??;
+            let text = state
+                .gguf_engine
+                .transcribe_wav(
+                    &state.app_data_dir,
+                    models_folder(&settings),
+                    bytes,
+                    settings.language.as_deref(),
+                )
+                .await?;
             eprintln!(
                 "[Dictation] Parakeet GGUF transcription completed in {}ms: {:?}",
                 t0.elapsed().as_millis(),

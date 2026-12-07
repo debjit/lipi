@@ -51,6 +51,28 @@ impl GgufEngine {
         load_into(&mut guard, model_path)
     }
 
+    pub async fn transcribe_wav(
+        &self,
+        app_data_dir: &Path,
+        custom_dir: Option<&str>,
+        wav: Vec<u8>,
+        language: Option<&str>,
+    ) -> Result<String, String> {
+        let models_dir = crate::models::resolve_models_dir(app_data_dir, custom_dir);
+        let model_path = crate::models::parakeet_gguf_path(&models_dir);
+        if !model_path.exists() {
+            return Err("Parakeet GGUF model not found. Please download it in Settings.".into());
+        }
+        let language = crate::languages::for_asr("local", "parakeet", language).map(str::to_string);
+        let engine = self.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let pcm = crate::parakeet::wav_bytes_to_f32(&wav)?;
+            engine.transcribe_pcm(&pcm, &model_path, language.as_deref())
+        })
+        .await
+        .map_err(|err| err.to_string())?
+    }
+
     pub fn transcribe_pcm(
         &self,
         pcm: &[f32],

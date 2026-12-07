@@ -1,6 +1,7 @@
 use crate::audio::MeetingAudio;
 use crate::db::{ActionItem, Database, MeetingDetail, MeetingSession};
 use crate::engine::ModelSupervisor;
+use crate::gguf_engine::GgufEngine;
 use crate::languages;
 use chrono::{DateTime, Local, LocalResult, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use serde::Serialize;
@@ -38,7 +39,7 @@ fn is_parakeet(settings: &crate::db::AppSettings) -> bool {
 }
 
 fn model_id(settings: &crate::db::AppSettings) -> &str {
-    if is_parakeet(settings) {
+    if is_parakeet(settings) || (settings.engine_mode == "local" && settings.local_engine == "parakeet_gguf") {
         "parakeet"
     } else if settings.engine_mode == "local" {
         settings.local_model_size.as_str()
@@ -263,12 +264,19 @@ fn default_title() -> String {
 async fn transcribe_chunk(
     app_data_dir: &Path,
     supervisor: &ModelSupervisor,
+    gguf_engine: &GgufEngine,
     db: &Database,
     wav: Vec<u8>,
     language: Option<&str>,
 ) -> Result<String, String> {
     let settings = db.get_settings().unwrap_or_default();
     if settings.engine_mode == "local" {
+        let custom = crate::models_folder(&settings);
+        if settings.local_engine == "parakeet_gguf" {
+            return gguf_engine
+                .transcribe_wav(app_data_dir, custom, wav, language)
+                .await;
+        }
         return supervisor
             .transcribe(
                 wav,
@@ -276,7 +284,7 @@ async fn transcribe_chunk(
                 &settings.local_model_size,
                 language,
                 app_data_dir,
-                crate::models_folder(&settings),
+                custom,
                 None,
             )
             .await;
@@ -310,6 +318,7 @@ async fn transcribe_chunk(
 fn spawn_meeting_worker(
     app: AppHandle,
     supervisor: Arc<ModelSupervisor>,
+    gguf_engine: Arc<GgufEngine>,
     db: Arc<Database>,
     app_data_dir: PathBuf,
     cancel: Arc<AtomicBool>,
@@ -345,6 +354,7 @@ fn spawn_meeting_worker(
             let text = tauri::async_runtime::block_on(transcribe_chunk(
                 &app_data_dir,
                 &supervisor,
+                &gguf_engine,
                 &db,
                 wav,
                 lang.as_deref(),
@@ -446,8 +456,16 @@ pub async fn start_meeting(
         } else if !crate::parakeet::tdt_ready(&models_dir) {
             return Err("Download Parakeet in Settings before starting a meeting.".into());
         }
-    } else if live && !crate::models::vad_installed(&state.app_data_dir, custom) {
-        crate::models::download_vad_model(&app, &state.app_data_dir, custom).await?;
+    } else {
+        if settings.engine_mode == "local" && settings.local_engine == "parakeet_gguf" {
+            let models_dir = crate::models::resolve_models_dir(&state.app_data_dir, custom);
+            if !crate::models::parakeet_gguf_path(&models_dir).exists() {
+                return Err("Parakeet GGUF model not found. Please download it in Settings.".into());
+            }
+        }
+        if live && !crate::models::vad_installed(&state.app_data_dir, custom) {
+            crate::models::download_vad_model(&app, &state.app_data_dir, custom).await?;
+        }
     }
     state.meeting_later.store(!live, Ordering::SeqCst);
     state.meeting_keep_audio.store(keep_audio.unwrap_or(true), Ordering::SeqCst);
@@ -518,6 +536,7 @@ pub async fn start_meeting(
         Some(spawn_meeting_worker(
             app.clone(),
             state.supervisor.clone(),
+            state.gguf_engine.clone(),
             state.db.clone(),
             state.app_data_dir.clone(),
             state.meeting_cancel.clone(),
@@ -531,15 +550,25 @@ pub async fn start_meeting(
     }
 
     if live && settings.engine_mode == "local" && !parakeet {
-        let supervisor = state.supervisor.clone();
-        let engine = settings.local_engine.clone();
-        let size = settings.local_model_size.clone();
         let dir = state.app_data_dir.clone();
         let folder = settings.models_folder.clone();
-        tauri::async_runtime::spawn(async move {
-            let custom = if folder.trim().is_empty() { None } else { Some(folder) };
-            let _ = supervisor.ensure_loaded(&engine, &size, &dir, custom.as_deref()).await;
-        });
+        if settings.local_engine == "parakeet_gguf" {
+            let gguf = state.gguf_engine.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let custom = if folder.trim().is_empty() { None } else { Some(folder.as_str()) };
+                let models_dir = crate::models::resolve_models_dir(&dir, custom);
+                let model_path = crate::models::parakeet_gguf_path(&models_dir);
+                let _ = gguf.ensure_loaded(&model_path);
+            });
+        } else {
+            let supervisor = state.supervisor.clone();
+            let engine = settings.local_engine.clone();
+            let size = settings.local_model_size.clone();
+            tauri::async_runtime::spawn(async move {
+                let custom = if folder.trim().is_empty() { None } else { Some(folder) };
+                let _ = supervisor.ensure_loaded(&engine, &size, &dir, custom.as_deref()).await;
+            });
+        }
     }
 
     crate::apply_tray_activity(&app, &state.tray_record_item, "recording", 0);
@@ -746,6 +775,7 @@ async fn transcribe_saved_recording(
             let text = transcribe_chunk(
                 &state.app_data_dir,
                 &state.supervisor,
+                &state.gguf_engine,
                 &state.db,
                 wav,
                 language.as_deref(),
