@@ -111,7 +111,7 @@ All settings live in the **Settings** page, which has four tabs.
 ### Speech recognition (ASR)
 
 - **Engine**
-  - **Remote API:** presets for Groq, Cloudflare Workers AI, OpenAI, a local/self-hosted server, or a custom endpoint.
+  - **Remote API:** presets for Groq, Cloudflare Workers AI, OpenAI, a local/self-hosted server, or a custom endpoint. Want to run on free cloud GPUs? Check out our [Free Cloud GPU Notebooks](notebooks/README.md) for Kaggle (30h/week 2x T4 GPUs) and Google Colab (15GB T4 GPU).
   - **Local engine:** `whisper_cpu`, `whisper_vulkan` (GPU), or `faster_whisper`. Each runner can be set up with one click; `faster_whisper` is installed into its own Python virtual environment.
 - **Models:** download `tiny`, `base`, `small`, `medium`, or `turbo_q8` with live progress, and store them in any folder, including an external drive.
 - **Memory:** local models are unloaded after a period of inactivity (2, 5, 10 (default), or 30 minutes, or never). The tab shows current RAM usage and has a button to unload the model now.

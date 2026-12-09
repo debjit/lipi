@@ -5,6 +5,23 @@
     <link rel="icon" type="image/png" href="/icon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Lipi - Speech to Text & Notes</title>
+    <!-- Flash-prevention: apply theme before React mounts to avoid FOUC -->
+    <script>
+      (function () {
+        try {
+          var pref = localStorage.getItem("lipi_theme") || "system";
+          var resolved =
+            pref === "light"
+              ? "light"
+              : pref === "dark"
+              ? "dark"
+              : window.matchMedia("(prefers-color-scheme: light)").matches
+              ? "light"
+              : "dark";
+          document.documentElement.setAttribute("data-theme", resolved);
+        } catch (e) {}
+      })();
+    </script>
   </head>
 
   <body>

@@ -17,8 +17,8 @@
         "height": 700,
         "minWidth": 90,
         "minHeight": 40,
-        "transparent": true,
-        "alwaysOnTop": true
+        "center": true,
+        "backgroundColor": "#0f1117"
       }
     ],
     "security": {

@@ -1824,11 +1824,24 @@ pub fn run() {
                     let _ = w.set_size(tauri::LogicalSize::new(target_w, target_h));
                     if let (Some(x), Some(y)) = (saved.x, saved.y) {
                         let _ = w.set_position(tauri::LogicalPosition::new(x, y));
+                    } else {
+                        let _ = w.center();
                     }
                     if saved.maximized {
                         let _ = w.maximize();
                     }
+                } else {
+                    let _ = w.center();
                 }
+
+                // Ensure the window is explicitly shown, unminimized, and brought to focus on startup
+                let _ = w.show();
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+
+                // Apply saved always_on_top setting
+                let settings = db_arc.get_settings().unwrap_or_default();
+                let _ = w.set_always_on_top(settings.always_on_top);
             }
 
             // Setup System Tray
