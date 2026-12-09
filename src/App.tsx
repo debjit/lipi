@@ -462,6 +462,7 @@ export default function App() {
   const [llmResult, setLlmResult] = useState("");
   const llmResultRef = useRef(llmResult);
   llmResultRef.current = llmResult;
+  const [lastTransformedPreset, setLastTransformedPreset] = useState<string | null>(null);
   const [isTransforming, setIsTransforming] = useState(false);
   const [availableModels, setAvailableModels] = useState<string[]>([]);
   const [isFetchingModels, setIsFetchingModels] = useState(false);
@@ -472,6 +473,45 @@ export default function App() {
   const [windowWidth, setWindowWidth] = useState(
     typeof window !== "undefined" ? window.innerWidth : 1200
   );
+
+  // ── Theme (System / Light / Dark) ────────────────────────────────────────
+  type ThemePref = "system" | "light" | "dark";
+
+  function resolveTheme(pref: ThemePref): "light" | "dark" {
+    if (pref === "light") return "light";
+    if (pref === "dark") return "dark";
+    return window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+  }
+
+  const [themePref, setThemePref] = useState<ThemePref>(() => {
+    try {
+      return (localStorage.getItem("lipi_theme") as ThemePref) || "system";
+    } catch {
+      return "system";
+    }
+  });
+
+  function applyTheme(pref: ThemePref) {
+    const resolved = resolveTheme(pref);
+    document.documentElement.setAttribute("data-theme", resolved);
+    try {
+      localStorage.setItem("lipi_theme", pref);
+    } catch {}
+    setThemePref(pref);
+  }
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", resolveTheme(themePref));
+    const mq = window.matchMedia("(prefers-color-scheme: light)");
+    const handler = () => {
+      if (themePref === "system") {
+        document.documentElement.setAttribute("data-theme", resolveTheme("system"));
+      }
+    };
+    mq.addEventListener("change", handler);
+    return () => mq.removeEventListener("change", handler);
+  }, [themePref]);
+  // ── End Theme ─────────────────────────────────────────────────────────────
 
   const [logs, setLogs] = useState<LogEntry[]>(() => {
     try {
@@ -1474,8 +1514,19 @@ export default function App() {
     doDelete();
   }
 
+  function handleRevertToRaw() {
+    if (rawTranscriptRef.current) {
+      const raw = rawTranscriptRef.current;
+      setContent(raw);
+      activeContentRef.current = raw;
+      persistNote(raw, activeIdRef.current);
+      setLastTransformedPreset(null);
+      showToast("↩ Reverted to original speech");
+    }
+  }
+
   async function handleTransform(textOverride?: string, _isAuto = false) {
-    const text = (textOverride !== undefined ? textOverride : rawTranscriptRef.current).trim();
+    const text = (textOverride !== undefined ? textOverride : activeContentRef.current).trim();
     if (!text) {
       showToast("No transcription to transform. Speak or type first.");
       return;
@@ -1496,7 +1547,14 @@ export default function App() {
       const itemNeurons = res?.cf_neurons ?? null;
       const itemCost = res?.cf_cost ?? null;
 
+      setContent(transformed);
+      activeContentRef.current = transformed;
       setLlmResult(transformed);
+      llmResultRef.current = transformed;
+      const activePreset = (llmSettingsRef.current.presets || DEFAULT_PRESETS).find(
+        (p) => p.id === llmSettingsRef.current.voice_preset
+      );
+      setLastTransformedPreset(activePreset ? activePreset.label : "AI");
 
       const activeId = activeIdRef.current;
       await persistNote(transformed, activeId);
@@ -1856,7 +1914,7 @@ export default function App() {
       if (llmSettingsRef.current.auto_mode) {
         await handleTransform(nextRaw, true);
       } else {
-        await deliverTranscript(spoken, durationSec ? `✓ Transcribed to raw buffer in ${durationSec}!` : "✓ Transcribed to raw buffer!");
+        await deliverTranscript(spoken, durationSec ? `✓ Transcribed in ${durationSec}!` : "✓ Transcribed!");
       }
     } else {
       let nextContent: string;
@@ -2202,6 +2260,7 @@ export default function App() {
     rawTranscriptRef.current = "";
     setLlmResult("");
     llmResultRef.current = "";
+    setLastTransformedPreset(null);
     setErrorMsg(null);
   }
 
@@ -2223,6 +2282,7 @@ export default function App() {
     setRawTranscript(note.content);
     rawTranscriptRef.current = note.content;
     setLlmResult("");
+    setLastTransformedPreset(null);
     setErrorMsg(null);
     if (typeof window !== "undefined" && window.innerWidth < COMPACT_SIDEBAR_WIDTH) {
       setSidebarOpen(false);
@@ -4478,6 +4538,42 @@ export default function App() {
                   <span>Preferences</span>
                 </div>
 
+                {/* Appearance & Theme Section */}
+                <div className="form-group" style={{ marginBottom: "20px", padding: "14px 16px", background: "var(--bg-secondary)", borderRadius: "8px", border: "1px solid var(--border)" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap" }}>
+                    <div>
+                      <div style={{ fontWeight: 600, fontSize: "14px", color: "var(--text-primary)" }}>🎨 Appearance &amp; Theme</div>
+                      <div className="form-hint" style={{ marginTop: "2px" }}>Choose Light, Dark, or automatically match your System color scheme.</div>
+                    </div>
+                    <div className="theme-switcher">
+                      <button
+                        type="button"
+                        className={`theme-switcher-btn ${themePref === "system" ? "active" : ""}`}
+                        onClick={() => applyTheme("system")}
+                        title="Follow OS light/dark scheme"
+                      >
+                        💻 System
+                      </button>
+                      <button
+                        type="button"
+                        className={`theme-switcher-btn ${themePref === "light" ? "active" : ""}`}
+                        onClick={() => applyTheme("light")}
+                        title="Force light theme"
+                      >
+                        ☀️ Light
+                      </button>
+                      <button
+                        type="button"
+                        className={`theme-switcher-btn ${themePref === "dark" ? "active" : ""}`}
+                        onClick={() => applyTheme("dark")}
+                        title="Force dark theme"
+                      >
+                        🌙 Dark
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
                 <div className="form-group" style={{ marginBottom: "20px", padding: "14px 16px", background: "var(--bg-secondary)", borderRadius: "8px", border: "1px solid var(--border)" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px" }}>
                     <div>
@@ -4771,77 +4867,129 @@ export default function App() {
               )}
 
               {activityPhase === "recording" && (
-                <div className="badge-status badge-recording">
-                  <span className="dot pulse"></span>
-                  <span>Rec {formatTimer(activitySeconds)}</span>
+                <div className="status-dot-indicator recording">
+                  <span className="dot pulse" />
+                  <span>{formatTimer(activitySeconds)}</span>
                   {liveChunkBusy && (
                     <span className="live-wait" title="Transcribing the last pause" />
                   )}
                 </div>
               )}
               {activityPhase === "transcribing" && (
-                <div className="badge-status badge-transcribing">
-                  <span className="dot pulse"></span>
-                  <span>Transcribing {formatTimer(activitySeconds)}</span>
+                <div className="status-dot-indicator transcribing">
+                  <span className="dot pulse" />
+                  <span>Transcribing…</span>
                 </div>
               )}
               {activityPhase === "transforming" && (
-                <div className="badge-status badge-transcribing">
-                  <span className="dot pulse"></span>
-                  <span>Transforming {formatTimer(activitySeconds)}</span>
+                <div className="status-dot-indicator transcribing">
+                  <span className="dot pulse" />
+                  <span>Polishing…</span>
                 </div>
               )}
               {activityPhase === "idle" && (
-                <div className="badge-status badge-idle">
-                  <span className="dot"></span>
+                <div className="status-dot-indicator idle">
+                  <span className="dot" />
                   <span>Ready</span>
                 </div>
               )}
-
-              {/* Speech & LLM engine badges */}
-              <div className="nav-engine-cluster">
-                <div
-                  className="badge-engine"
-                  onClick={() => openSettings("asr")}
-                  title={`ASR Engine: ${settings.engine_mode === "local" ? settings.local_engine : "API"} (${settings.model || settings.local_model_size}). Click to configure`}
-                >
-                  <span>
-                    {settings.engine_mode === "local" ? "⚡" : "🌐"} {getDisplayModelName(settings)}
-                  </span>
-                </div>
-
-                {llmSettings.enabled && (
-                  <div
-                    className="badge-engine badge-llm"
-                    onClick={() => openSettings("llm")}
-                    title={`LLM Preset: ${llmSettings.voice_preset.replace("_", " ")} (${llmSettings.auto_mode ? "Auto Transform ON" : "Manual"}). Click to configure`}
-                    style={{ background: "rgba(99, 102, 241, 0.15)", borderColor: "rgba(99, 102, 241, 0.35)" }}
-                  >
-                    <span>
-                      🤖 LLM{llmSettings.auto_mode ? " Auto" : ""}
-                    </span>
-                  </div>
-                )}
-              </div>
             </div>
+
+            {/* Center AI Bar (integrated into header) */}
+            {llmSettings.enabled && (
+              <div className="navbar-center">
+                <div className="ai-pill-bar">
+                  <select
+                    className="ai-select-pill"
+                    value={llmSettings.voice_preset}
+                    onChange={(e) => {
+                      updateAndSaveLlmSettings({ voice_preset: e.target.value });
+                    }}
+                    title={
+                      (llmSettings.presets || DEFAULT_PRESETS).find(
+                        (p) => p.id === llmSettings.voice_preset
+                      )?.prompt || "Select conversion style"
+                    }
+                  >
+                    {(llmSettings.presets || DEFAULT_PRESETS).map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label}
+                      </option>
+                    ))}
+                    <option value="custom">🛠 Custom Instructions</option>
+                  </select>
+
+                  {llmSettings.voice_preset === "custom" && (
+                    <input
+                      type="text"
+                      className="ai-custom-input"
+                      placeholder="e.g. Executive memo..."
+                      value={llmSettings.custom_prompt}
+                      onChange={(e) =>
+                        setLlmSettings({ ...llmSettings, custom_prompt: e.target.value })
+                      }
+                      onBlur={() =>
+                        updateAndSaveLlmSettings({ custom_prompt: llmSettings.custom_prompt })
+                      }
+                    />
+                  )}
+
+                  <label
+                    className="ai-auto-toggle"
+                    title={
+                      llmSettings.auto_mode
+                        ? "Auto Polish: Active on dictation stop"
+                        : "Auto Polish: Off (Click to activate)"
+                    }
+                  >
+                    <input
+                      type="checkbox"
+                      checked={llmSettings.auto_mode}
+                      onChange={(e) =>
+                        updateAndSaveLlmSettings({ auto_mode: e.target.checked })
+                      }
+                    />
+                    <span className={`ai-auto-pill ${llmSettings.auto_mode ? "active" : ""}`}>
+                      ⚡ Auto
+                    </span>
+                  </label>
+
+                  <button
+                    type="button"
+                    className={`btn-ai-polish ${isTransforming ? "loading" : ""}`}
+                    onClick={() => handleTransform()}
+                    disabled={isTransforming || !content.trim()}
+                    title="Polish note with selected AI voice preset"
+                  >
+                    {isTransforming ? (
+                      <>⏳ <span className="btn-polish-text">{formatTimer(activitySeconds)}</span></>
+                    ) : (
+                      <>✨ <span className="btn-polish-text">Polish</span></>
+                    )}
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div className="navbar-right">
               <button
                 type="button"
-                className="btn btn-secondary"
+                className="btn-ghost nav-btn-meetings"
                 onClick={() => setActiveView("meetings")}
                 title="Beta. Record a meeting and save notes on this computer."
               >
-                Meetings <span className="beta-tag">Beta</span>
+                <span>👥</span>
+                <span>Meetings</span>
+                <span className="beta-tag">Beta</span>
               </button>
               <button
                 type="button"
-                className="btn btn-secondary nav-btn-mini"
+                className="btn-ghost nav-btn-mini"
                 onClick={() => toggleMiniMode(true)}
                 title="Switch to compact floating wizard (Alt+M)"
               >
                 <span>⊡</span>
-                <span className="nav-btn-mini-label"> Mini Wizard</span>
+                <span className="btn-label-text">Mini</span>
               </button>
 
               {/* Stacked Quick Controls & Settings Dropdown */}
@@ -4925,6 +5073,70 @@ export default function App() {
                     </button>
 
 
+
+                    <div style={{ padding: "6px 10px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                      <span className="nav-overflow-item-left" style={{ fontSize: "12px", color: "var(--text-primary)" }}>
+                        <span>🎨</span>
+                        <span>Theme</span>
+                      </span>
+                      <div className="theme-switcher" style={{ padding: "2px", gap: "1px" }}>
+                        <button
+                          type="button"
+                          className={`theme-switcher-btn ${themePref === "system" ? "active" : ""}`}
+                          style={{ padding: "3px 7px", fontSize: "11px" }}
+                          onClick={() => applyTheme("system")}
+                          title="System"
+                        >
+                          💻
+                        </button>
+                        <button
+                          type="button"
+                          className={`theme-switcher-btn ${themePref === "light" ? "active" : ""}`}
+                          style={{ padding: "3px 7px", fontSize: "11px" }}
+                          onClick={() => applyTheme("light")}
+                          title="Light"
+                        >
+                          ☀️
+                        </button>
+                        <button
+                          type="button"
+                          className={`theme-switcher-btn ${themePref === "dark" ? "active" : ""}`}
+                          style={{ padding: "3px 7px", fontSize: "11px" }}
+                          onClick={() => applyTheme("dark")}
+                          title="Dark"
+                        >
+                          🌙
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="nav-overflow-divider" />
+
+                    {/* Engine badges in overflow */}
+                    <button
+                      type="button"
+                      className="nav-overflow-btn"
+                      onClick={() => { setNavOverflowOpen(false); openSettings("asr"); }}
+                    >
+                      <span className="nav-overflow-item-left">
+                        <span>{settings.engine_mode === "local" ? "⚡" : "🌐"}</span>
+                        <span>ASR · {getDisplayModelName(settings)}</span>
+                      </span>
+                      <span className="nav-overflow-hint">Configure ↗</span>
+                    </button>
+                    {llmSettings.enabled && (
+                      <button
+                        type="button"
+                        className="nav-overflow-btn"
+                        onClick={() => { setNavOverflowOpen(false); openSettings("llm"); }}
+                      >
+                        <span className="nav-overflow-item-left">
+                          <span>🤖</span>
+                          <span>LLM{llmSettings.auto_mode ? " · Auto" : ""}</span>
+                        </span>
+                        <span className="nav-overflow-hint">Configure ↗</span>
+                      </button>
+                    )}
 
                     <div className="nav-overflow-divider" />
 
@@ -5027,295 +5239,117 @@ export default function App() {
             </div>
           )}
 
-          {/* Main Editor: Dual-Field when LLM enabled, Classic Scratchpad otherwise */}
-          {llmSettings.enabled ? (
-            <div className="dual-editor-container">
-              {/* Middle Action Strip */}
-              <div className="transform-strip">
-                <div className="transform-controls-left">
-                  <div className="voice-selector">
-                    <label className="strip-label">Voice / Style:</label>
-                    <select
-                      className="form-select strip-select"
-                      value={llmSettings.voice_preset}
-                      onChange={(e) => {
-                        updateAndSaveLlmSettings({ voice_preset: e.target.value });
-                      }}
-                      title={
-                        (llmSettings.presets || DEFAULT_PRESETS).find(
-                          (p) => p.id === llmSettings.voice_preset
-                        )?.prompt || "Select conversion style"
-                      }
-                    >
-                      {(llmSettings.presets || DEFAULT_PRESETS).map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.label}
-                        </option>
-                      ))}
-                      <option value="custom">🛠 Custom Instructions</option>
-                    </select>
-                    <button
-                      type="button"
-                      className="preset-strip-btn"
-                      onClick={async () => {
-                        try {
-                          await invoke("open_presets_folder");
-                        } catch (err: any) {
-                          setErrorMsg("Failed opening presets folder: " + String(err));
-                        }
-                      }}
-                      title="Open presets directory in file manager to view or edit Markdown preset files"
-                    >
-                      📂
-                    </button>
-                    <button
-                      type="button"
-                      className="preset-strip-btn"
-                      onClick={() => openSettings("llm")}
-                      title="Manage, add, and customize presets in Settings"
-                    >
-                      <span>⚙️</span> <span className="btn-label-text">Presets</span>
-                    </button>
-                  </div>
 
-                  {llmSettings.voice_preset === "custom" && (
-                    <input
-                      type="text"
-                      className="form-input strip-custom-input"
-                      placeholder="e.g. Rewrite as an executive memo, or translate to Bengali..."
-                      value={llmSettings.custom_prompt}
-                      onChange={(e) =>
-                        setLlmSettings({ ...llmSettings, custom_prompt: e.target.value })
-                      }
-                      onBlur={() =>
-                        updateAndSaveLlmSettings({ custom_prompt: llmSettings.custom_prompt })
-                      }
-                    />
-                  )}
-                </div>
-
-                <div className="transform-controls-right">
-                  <label
-                    className="auto-mode-toggle"
-                    title={llmSettings.auto_mode ? "Auto Transform: Active on dictation stop" : "Auto Transform: Off (Click to activate)"}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={llmSettings.auto_mode}
-                      onChange={(e) =>
-                        updateAndSaveLlmSettings({ auto_mode: e.target.checked })
-                      }
-                    />
-                    <span className={`auto-pill ${llmSettings.auto_mode ? "active" : ""}`}>
-                      ⚡ Auto
-                    </span>
-                  </label>
-
-                  <button
-                    type="button"
-                    className={`btn btn-transform ${isTransforming ? "loading" : ""}`}
-                    onClick={() => handleTransform()}
-                    disabled={isTransforming || !rawTranscript.trim()}
-                    title="Transform raw transcript using selected LLM voice"
-                  >
-                    {isTransforming ? (
-                      <>⏳ <span className="btn-transform-text">Transforming {formatTimer(activitySeconds)}</span></>
-                    ) : (
-                      <>✨ <span className="btn-transform-text">Transform with LLM</span></>
-                    )}
-                  </button>
-                </div>
+          {/* Revert Banner (shown when note was polished and raw transcript is available) */}
+          {lastTransformedPreset && rawTranscript && rawTranscript !== content && (
+            <div className="transform-revert-pill">
+              <span className="revert-pill-label">
+                ✨ Polished with {lastTransformedPreset}
+              </span>
+              <div className="revert-pill-actions">
+                <button
+                  type="button"
+                  className="revert-pill-btn"
+                  onClick={handleRevertToRaw}
+                  title="Revert note text back to original spoken words"
+                >
+                  ↩ Revert to original
+                </button>
+                <button
+                  type="button"
+                  className="revert-pill-dismiss"
+                  onClick={() => setLastTransformedPreset(null)}
+                  title="Dismiss"
+                >
+                  ✕
+                </button>
               </div>
-
-              {/* Panel 1: Raw Transcription Buffer */}
-              <div className="dual-editor-panel raw-panel">
-                <div className="panel-header">
-                  <div className="panel-title-group">
-                    <span className="panel-badge raw">🎙 Raw Transcription</span>
-                    <span className="panel-sub">Multi-clip buffer • Editable</span>
-                  </div>
-                  <div className="panel-actions">
-                    {rawTranscript && (
-                      <button
-                        type="button"
-                        className="btn-panel-action"
-                        onClick={() => copyText(rawTranscript)}
-                        title="Copy raw text to clipboard"
-                      >
-                        📋 <span className="btn-panel-label">Copy</span>
-                      </button>
-                    )}
-                    {(rawTranscript || llmResult) && (
-                      <button
-                        type="button"
-                        className="btn-panel-action danger"
-                        onClick={() => {
-                          setRawTranscript("");
-                          rawTranscriptRef.current = "";
-                          setLlmResult("");
-                          llmResultRef.current = "";
-                          setContent("");
-                          activeContentRef.current = "";
-                        }}
-                        title="Clear raw transcript buffer and LLM result"
-                      >
-                        🗑️ <span className="btn-panel-label">Clear</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <textarea
-                  className="dual-textarea raw-textarea"
-                  placeholder="Record speech [Alt+R] or type here. Multiple clips accumulate in this buffer for you to review and edit before transforming..."
-                  value={rawTranscript}
-                  onChange={(e) => handleContentChange(e.target.value)}
-                  onBlur={handleBlurSave}
-                />
-                <div className="panel-footer">
-                  <span>{rawTranscript.trim() ? rawTranscript.trim().split(/\s+/).length : 0} words</span>
-                  <span>{rawTranscript.length} chars</span>
-                </div>
-              </div>
-
-              {/* Panel 2: LLM Transformed Result */}
-              <div className="dual-editor-panel result-panel">
-                <div className="panel-header">
-                  <div className="panel-title-group">
-                    <span className="panel-badge result">✨ LLM Result</span>
-                    <span className="panel-sub">
-                      {llmSettings.voice_preset === "grammar_fix"
-                        ? "Grammar Rectified"
-                        : llmSettings.voice_preset === "professional"
-                        ? "Professional Voice"
-                        : llmSettings.voice_preset === "casual"
-                        ? "Casual Voice"
-                        : llmSettings.voice_preset === "concise"
-                        ? "Concise Summary"
-                        : llmSettings.voice_preset === "bullets"
-                        ? "Action Bullets"
-                        : llmSettings.voice_preset === "brainstorm"
-                        ? "Brainstorming & Synthesis"
-                        : "Custom Transformation"}
-                    </span>
-                  </div>
-                  <div className="panel-actions">
-                    {llmResult && (
-                      <>
-                        <button
-                          type="button"
-                          className="btn-panel-action primary"
-                          onClick={() => copyText(llmResult)}
-                          title="Copy result to clipboard"
-                        >
-                          📋 <span className="btn-panel-label">Copy Result</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-panel-action"
-                          onClick={() => {
-                            setRawTranscript(llmResult);
-                            rawTranscriptRef.current = llmResult;
-                            showToast("✓ Result applied to raw buffer");
-                          }}
-                          title="Send result back to raw buffer for multi-pass editing"
-                        >
-                          ⬆ <span className="btn-panel-label">Apply to Raw</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-panel-action"
-                          onClick={() => persistNote(llmResult, activeNoteId)}
-                          title="Save result as current note"
-                        >
-                          💾 <span className="btn-panel-label">Save Note</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-panel-action danger"
-                          onClick={() => {
-                            setLlmResult("");
-                            llmResultRef.current = "";
-                          }}
-                          title="Clear LLM result"
-                        >
-                          🗑️ <span className="btn-panel-label">Clear</span>
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </div>
-                <textarea
-                  className="dual-textarea result-textarea"
-                  placeholder={
-                    isTransforming
-                      ? "LLM is thinking and refining your speech..."
-                      : "LLM-enhanced result will appear here. Click '✨ Transform' above or enable 'Auto Transform' to process automatically on recording stop..."
-                  }
-                  value={llmResult}
-                  onChange={(e) => setLlmResult(e.target.value)}
-                  onBlur={handleBlurSave}
-                />
-                <div className="panel-footer">
-                  <span>{llmResult.trim() ? llmResult.trim().split(/\s+/).length : 0} words</span>
-                  <span>{llmResult.length} chars</span>
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div className="editor-container">
-              <textarea
-                className="scratchpad-textarea"
-                placeholder="Type here, or press 'Record' [Alt+R] to speak. Transcribed speech automatically appends and copies to clipboard..."
-                value={content}
-                onChange={(e) => handleContentChange(e.target.value)}
-                onBlur={handleBlurSave}
-              />
             </div>
           )}
 
-          {/* Bottom Floating Control Dock */}
+          {/* Single Unified Editor Canvas */}
+          <div className="editor-container">
+            {!content.trim() && !isRecording && !isTranscribing && (
+              <div className="landing-hero">
+                <div className="landing-mic-icon">🎙</div>
+                <h1 className="landing-title">Speak. Paste. Done.</h1>
+                <p className="landing-sub">
+                  Press <kbd className="landing-kbd">Alt + R</kbd> from any app to start
+                  dictating. Lipi transcribes and pastes into whatever you were using.
+                </p>
+                <button
+                  type="button"
+                  className="btn btn-record landing-record-btn"
+                  onClick={() => toggleRecording()}
+                >
+                  <span className="dot" /> Start Recording
+                </button>
+                <p className="landing-hint">or just type below ↓</p>
+              </div>
+            )}
+            <textarea
+              className={`scratchpad-textarea${!content.trim() ? " landing-textarea-ghost" : ""}`}
+              placeholder="Type here, or press 'Record' [Alt+R] to speak…"
+              value={content}
+              onChange={(e) => handleContentChange(e.target.value)}
+              onBlur={handleBlurSave}
+            />
+          </div>
+
+          {/* Bottom Control Dock */}
           <footer className="bottom-bar">
             <div className="bottom-left">
               <button
-                className="btn btn-secondary"
+                type="button"
+                className="btn-ghost"
                 onClick={handleNewNote}
                 title="Start a fresh note"
               >
-                <span>+</span> <span className="btn-label-text">New Note</span>
+                <span className="btn-ghost-icon">+</span>
+                <span className="btn-label-text">New Note</span>
               </button>
               <button
-                className="btn btn-secondary"
+                type="button"
+                className="btn-ghost"
                 onClick={() => copyText(content)}
                 disabled={!content.trim()}
                 title="Copy current note to clipboard"
               >
-                <span>📋</span> <span className="btn-label-text">Copy Note</span>
+                <span className="btn-ghost-icon">📋</span>
+                <span className="btn-label-text">Copy</span>
               </button>
               <button
-                className="btn btn-secondary"
+                type="button"
+                className="btn-ghost"
                 onClick={() => uploadAudio()}
                 disabled={isRecording || isTranscribing || isTransforming}
                 title="Transcribe a WAV, MP3, M4A, OGG, WebM, or FLAC file"
               >
-                <span>⤴</span> <span className="btn-label-text">Upload</span>
+                <span className="btn-ghost-icon">⤴</span>
+                <span className="btn-label-text">Upload</span>
               </button>
             </div>
 
             <div className="bottom-center">
               <button
+                type="button"
                 className={`btn btn-record ${isRecording ? "recording" : ""} ${
                   isTranscribing ? "transcribing" : ""
                 }`}
                 onClick={() => toggleRecording("manual")}
                 disabled={isTranscribing}
-                title="Shortcut: Alt+R"
+                title="Start/Stop recording (Alt+R)"
               >
                 {isRecording ? (
-                  <>■ <span className="btn-record-text">Stop</span></>
+                  <><span className="record-stop-icon">■</span> <span className="btn-record-text">Stop</span></>
                 ) : isTranscribing ? (
                   <>⌛ <span className="btn-record-text">Processing...</span></>
                 ) : (
-                  <>● <span className="btn-record-text">Record</span> <span className="btn-record-hint">[Alt+R]</span></>
+                  <>
+                    <span className="record-dot-icon">●</span>
+                    <span className="btn-record-text">Record</span>
+                    <kbd className="btn-record-kbd">Alt+R</kbd>
+                  </>
                 )}
               </button>
 
